@@ -1,0 +1,14 @@
+CompileFlags:
+  Remove:
+    - -mno-*
+    - -mabi=*
+    - -march=*
+    - -mstack-protector-guard*
+    - -fno-allow-store-data-races
+    - -fconserve-stack
+    - -fmin-function-alignment=*
+    - -femit-struct-debug-baseonly
+    - -fno-var-tracking-assignments
+    - -mfunction-return=*
+    - -mrecord-mcount
+    - -fzero-init-padding-bits=*

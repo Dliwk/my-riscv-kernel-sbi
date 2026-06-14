@@ -1,0 +1,118 @@
+diff --git a/arch/riscv/kernel/Makefile b/arch/riscv/kernel/Makefile
+index a01f6439d..5b4057a7f 100644
+--- a/arch/riscv/kernel/Makefile
++++ b/arch/riscv/kernel/Makefile
+@@ -61,6 +61,7 @@ obj-y	+= setup.o
+ obj-y	+= signal.o
+ obj-y	+= syscall_table.o
+ obj-y	+= sys_riscv.o
++obj-y	+= sys_casino.o
+ obj-y	+= sys_hwprobe.o
+ obj-y	+= time.o
+ obj-y	+= traps.o
+diff --git a/arch/riscv/kernel/sys_casino.c b/arch/riscv/kernel/sys_casino.c
+new file mode 100644
+index 000000000..5c0602c97
+--- /dev/null
++++ b/arch/riscv/kernel/sys_casino.c
+@@ -0,0 +1,88 @@
++#include <linux/syscalls.h>
++#include <linux/types.h>
++#include <linux/bits.h>
++#include <asm/sbi.h>
++
++#define SBI_EXT_CASINO 0xA001337
++
++#define CASINO_FID_BET 0
++#define CASINO_FID_GET_BALANCE 1
++#define CASINO_FID_GET_SECONDS_LEFT 2
++#define CASINO_FID_GET_RANSOM_DEMAND 3
++
++#define CASINO_STATUS_BALANCE BIT(1)
++#define CASINO_STATUS_RANSOM_DEMAND BIT(2)
++
++enum casino_bet_result {
++	CASINO_BET_NO_MONEY = 0,
++	CASINO_BET_CORRECT = 1,
++	CASINO_BET_INCORRECT = 2,
++	CASINO_BET_ALREADY_WON = 3,
++};
++
++struct casino_bet {
++	long amount;
++	long guess;
++};
++
++struct casino_status {
++	long balance;
++	long ransom_demand;
++};
++
++SYSCALL_DEFINE2(casino_bet, struct casino_bet __user *, user_bet, long __user *,
++		user_result)
++{
++	struct casino_bet bet;
++
++	if (copy_from_user(&bet, user_bet, sizeof(bet))) {
++		return -EFAULT;
++	}
++
++	struct sbiret ret = sbi_ecall(SBI_EXT_CASINO, CASINO_FID_BET,
++				      bet.amount, bet.guess, 0, 0, 0, 0);
++	if (ret.error) {
++		return -EIO;
++	}
++
++	if (copy_to_user(user_result, &ret.value, sizeof(long))) {
++		return -EFAULT;
++	}
++
++	return 0;
++}
++
++SYSCALL_DEFINE2(casino_status, struct casino_status __user *, user_status,
++		unsigned long, query_mask)
++{
++	struct casino_status status;
++	struct sbiret ret;
++
++	if (copy_from_user(&status, user_status, sizeof(status))) {
++		return -EFAULT;
++	}
++
++	if (query_mask & CASINO_STATUS_BALANCE) {
++		ret = sbi_ecall(SBI_EXT_CASINO, CASINO_FID_GET_BALANCE, 0, 0, 0,
++				0, 0, 0);
++		if (ret.error) {
++			return -EIO;
++		}
++		status.balance = ret.value;
++	}
++
++	if (query_mask & CASINO_STATUS_RANSOM_DEMAND) {
++		ret = sbi_ecall(SBI_EXT_CASINO, CASINO_FID_GET_RANSOM_DEMAND, 0,
++				0, 0, 0, 0, 0);
++		if (ret.error) {
++			return -EIO;
++		}
++		status.ransom_demand = ret.value;
++	}
++
++	if (copy_to_user(user_status, &status, sizeof(status))) {
++		return -EFAULT;
++	}
++
++	return 0;
++}
+\ No newline at end of file
+diff --git a/scripts/syscall.tbl b/scripts/syscall.tbl
+index e74868be5..1d73ac80f 100644
+--- a/scripts/syscall.tbl
++++ b/scripts/syscall.tbl
+@@ -411,3 +411,5 @@
+ 468	common	file_getattr			sys_file_getattr
+ 469	common	file_setattr			sys_file_setattr
+ 470	common	listns				sys_listns
++471	riscv	casino_bet				sys_casino_bet
++472	riscv	casino_status				sys_casino_status
+\ No newline at end of file

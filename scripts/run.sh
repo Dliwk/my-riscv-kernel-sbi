@@ -6,6 +6,7 @@ qemu-system-riscv64 \
 	-machine virt \
 	-m 256m \
 	-nographic \
+  -cpu "rv64,zkr=on" \
 	-bios output/fw_dynamic.bin \
 	-kernel output/Image \
 	-initrd output/rootfs.cpio.gz \

@@ -16,6 +16,9 @@
         crossBinutils = crossPkgs.buildPackages.binutils;
 
         appCC = pkgs.pkgsCross.riscv64-musl.buildPackages.gcc;
+
+        linux_make = pkgs.writeShellScriptBin "linux_make"
+          ''exec make -C linux ARCH=riscv CROSS_COMPILE=riscv64-unknown-linux-gnu- "$@"'';
       in
       {
         devShells.default = pkgs.mkShell {
@@ -27,6 +30,7 @@
             crossCC
             crossBinutils
             appCC
+            linux_make
 
             qemu
 
@@ -49,6 +53,7 @@
 
             gdb
             dtc
+            bear
           ];
 
           shellHook = ''

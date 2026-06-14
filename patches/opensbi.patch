@@ -1,0 +1,160 @@
+diff --git a/lib/sbi/objects.mk b/lib/sbi/objects.mk
+index 07d1322..acafe5f 100644
+--- a/lib/sbi/objects.mk
++++ b/lib/sbi/objects.mk
+@@ -28,6 +28,9 @@ libsbi-objs-$(CONFIG_SBI_ECALL_IPI) += sbi_ecall_ipi.o
+ carray-sbi_ecall_exts-y += ecall_base
+ libsbi-objs-y += sbi_ecall_base.o
+ 
++carray-sbi_ecall_exts-y += ecall_casino
++libsbi-objs-y += sbi_ecall_casino.o
++
+ carray-sbi_ecall_exts-$(CONFIG_SBI_ECALL_HSM) += ecall_hsm
+ libsbi-objs-$(CONFIG_SBI_ECALL_HSM) += sbi_ecall_hsm.o
+ 
+diff --git a/lib/sbi/sbi_ecall_casino.c b/lib/sbi/sbi_ecall_casino.c
+new file mode 100644
+index 0000000..448dd11
+--- /dev/null
++++ b/lib/sbi/sbi_ecall_casino.c
+@@ -0,0 +1,139 @@
++#include <sbi/riscv_locks.h>
++#include <sbi/riscv_atomic.h>
++#include <sbi/sbi_ecall.h>
++#include <sbi/sbi_error.h>
++#include <sbi/sbi_trap.h>
++#include <sbi/riscv_asm.h>
++#include <sbi/sbi_hart.h>
++#include <sbi/sbi_console.h>
++#include <sbi/sbi_system.h>
++#include <sbi/sbi_timer.h>
++#include <sbi/sbi_scratch.h>
++
++#define SBI_EXT_CASINO 0xA001337
++
++#define CASINO_FID_BET 0
++#define CASINO_FID_GET_BALANCE 1
++#define CASINO_FID_GET_RANSOM_DEMAND 3
++
++enum casino_bet_result {
++	CASINO_BET_NO_MONEY    = 0,
++	CASINO_BET_CORRECT     = 1,
++	CASINO_BET_INCORRECT   = 2,
++	CASINO_BET_ALREADY_WON = 3,
++};
++
++static struct {
++	unsigned long random;
++	unsigned long balance;
++	unsigned long ransom_demand;
++} casino_data;
++static spinlock_t casino_lock = SPIN_LOCK_INITIALIZER;
++static atomic_t casino_initialized;
++
++// 0-guarantees hash function (TM)
++static unsigned long hash(unsigned long x)
++{
++	for (int i = 0; i < 10; ++i) {
++		x = ((x >> 16) ^ x) * 0xdeadbeef + 0x13371337;
++	}
++	return x;
++}
++
++static void casino_system_shutdown()
++{
++	sbi_puts("System is shutting down\n");
++	sbi_system_reset(SBI_SRST_RESET_TYPE_SHUTDOWN,
++			 SBI_SRST_RESET_REASON_NONE);
++}
++
++static unsigned long casino_bet(unsigned long bet, unsigned long guess)
++{
++	spin_lock(&casino_lock);
++	unsigned long result;
++
++	if (casino_data.balance < bet) {
++		result = CASINO_BET_NO_MONEY;
++		goto unlock;
++	}
++
++	if (casino_data.balance >= casino_data.ransom_demand) {
++		result = CASINO_BET_ALREADY_WON;
++		goto unlock;
++	}
++
++	unsigned long random = casino_data.random;
++	casino_data.random   = hash(random);
++
++	unsigned long correct = random & 1;
++	if (correct == guess) {
++		casino_data.balance += bet;
++		result = CASINO_BET_CORRECT;
++	} else {
++		casino_data.balance -= bet;
++		result = CASINO_BET_INCORRECT;
++	}
++
++	// todo check if won to stop timer
++
++	if (casino_data.balance == 0) {
++		sbi_puts("Your balance is 0.\n");
++		casino_system_shutdown();
++	}
++
++unlock:
++	spin_unlock(&casino_lock);
++	return result;
++}
++
++static int sbi_ecall_casino_handler(unsigned long extid, unsigned long funcid,
++				    struct sbi_trap_regs *regs,
++				    struct sbi_ecall_return *out)
++{
++	switch (funcid) {
++	case CASINO_FID_BET:
++		out->value = casino_bet(regs->a0, regs->a1);
++		break;
++	case CASINO_FID_GET_BALANCE:
++		spin_lock(&casino_lock);
++		out->value = casino_data.balance;
++		spin_unlock(&casino_lock);
++		break;
++	case CASINO_FID_GET_RANSOM_DEMAND:
++		out->value = casino_data.ransom_demand;
++		break;
++	default:
++		return SBI_ENOTSUPP;
++	}
++
++	return 0;
++}
++
++static int casino_register_extensions(void);
++
++struct sbi_ecall_extension ecall_casino = {
++	.name		     = "casino",
++	.extid_start	     = SBI_EXT_CASINO,
++	.extid_end	     = SBI_EXT_CASINO,
++	.register_extensions = casino_register_extensions,
++	.handle		     = sbi_ecall_casino_handler,
++};
++
++static int casino_register_extensions(void)
++{
++	if (atomic_cmpxchg(&casino_initialized, 0, 1) == 0) {
++		unsigned long seed = csr_read(CSR_MCYCLE);
++
++		seed = hash(seed);
++
++		casino_data.balance	  = 100;
++		casino_data.ransom_demand = 200;
++		casino_data.random	  = seed;
++
++		struct sbi_scratch *scratch = sbi_scratch_thishart_ptr();
++
++		sbi_hart_has_extension(scratch, SBI_HART_EXT_SSTC);
++	}
++
++	return sbi_ecall_register_extension(&ecall_casino);
++}
+\ No newline at end of file
